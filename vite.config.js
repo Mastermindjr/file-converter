@@ -27,6 +27,10 @@ export default defineConfig({
           dest: "wasm"
         },
         {
+          src: "node_modules/@ffmpeg/core-mt/dist/esm/ffmpeg-core.*",
+          dest: "wasm/mt"
+        },
+        {
           src: "node_modules/@imagemagick/magick-wasm/dist/magick.wasm",
           dest: "wasm"
         },

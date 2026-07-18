@@ -45,8 +45,36 @@ class FFmpegHandler implements FormatHandler {
     return this.#stdout;
   }
 
+  // Duración total estimada del trabajo actual en µs. La conversión usa el
+  // demuxer concat, que informa "Duration: N/A" (y el evento "progress" de
+  // @ffmpeg/ffmpeg llega corrupto), así que doConvert sondea antes la duración
+  // real del primer fichero con un "-i" suelto, y el "%" sale de las líneas
+  // "out_time_ms=" que emite el flag "-progress -" del comando principal.
+  #durationUs = 0;
+
   async loadFFmpeg () {
     if (!this.#ffmpeg) return;
+    this.#ffmpeg.on("log", ({ message }) => {
+      const duration = message.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (duration) {
+        this.#durationUs =
+          ((+duration[1]) * 3600 + (+duration[2]) * 60 + (+duration[3])) * 1_000_000;
+      }
+      // "out_time_ms" trae µs, pese al nombre.
+      const progress = message.match(/^out_time_ms=(\d+)/);
+      if (progress && this.#durationUs > 0) {
+        window.onEngineProgress?.(Math.min(1, (+progress[1]) / this.#durationUs));
+      }
+    });
+    if (window.crossOriginIsolated) {
+      // Núcleo MULTIHILO (pthreads/SharedArrayBuffer): disponible porque el
+      // servicio local sirve /convert/ con COOP/COEP. Acelera mucho vídeo/audio.
+      return await this.#ffmpeg.load({
+        coreURL: "/convert/wasm/mt/ffmpeg-core.js",
+        wasmURL: "/convert/wasm/mt/ffmpeg-core.wasm",
+        workerURL: "/convert/wasm/mt/ffmpeg-core.worker.js",
+      });
+    }
     return await this.#ffmpeg.load({
       coreURL: "/convert/wasm/ffmpeg-core.js"
     });
@@ -303,7 +331,18 @@ class FFmpegHandler implements FormatHandler {
       command.push("-b:v", "15M", "-b:a", "192k");
     }
     if (args) command.push(...args);
+    // "-progress -" emite líneas "out_time_ms=" por el log, de donde sale el
+    // porcentaje (ver loadFFmpeg). "-nostats" quita el spam de stats clásico.
+    command.push("-progress", "-", "-nostats");
     command.push("output");
+
+    // Sondear la duración real del primer fichero (el concat dice "N/A"): el
+    // listener de logs la captura de la línea "Duration: HH:MM:SS.cc".
+    this.#durationUs = 0;
+    try {
+      await this.#ffmpeg.exec(["-hide_banner", "-i", "file_0." + inputFormat.extension]);
+    } catch (_) { /* sale con código 1 (sin salida), solo queremos el log */ }
+    this.#durationUs *= inputFiles.length;
 
     const stdout = await this.getStdout(async () => {
       await this.#ffmpeg!.exec(command);

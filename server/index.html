@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversor de ficheros — servicio local</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0c11;
+    --card: #101014;
+    --border: rgb(255 255 255 / 0.1);
+    --input-bg: #0e1118;
+    --input-border: #1c2234;
+    --text: #dfe6f3;
+    --text-dim: #c3cbdd;
+    --muted: #8fa3c8;
+    --accent: #6366f1;
+    --accent-soft: rgb(99 102 241 / 0.18);
+    --lime: #b8f060;
+    --lime-soft: rgb(184 240 96 / 0.16);
+    --ok: #4ade80;
+    --err: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  html { font-size: 15px; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; padding: 1.5rem 1rem 3rem;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
+
+  .head { display: flex; align-items: baseline; gap: 0.8rem; flex-wrap: wrap; padding: 0 0.2rem; }
+  .head h1 { font-size: 1.25rem; font-weight: 650; }
+  .chip {
+    font-size: 0.72rem; padding: 0.15rem 0.6rem; border-radius: 999px;
+    background: var(--accent-soft); color: #c7cbff; border: 1px solid var(--accent);
+    white-space: nowrap;
+  }
+  .chip.lime { border-color: var(--lime); background: var(--lime-soft); color: #d9f7ac; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 1.2rem 1.4rem; display: flex; flex-direction: column; gap: 0.9rem;
+  }
+  .card > h2 { font-size: 1rem; font-weight: 600; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .card p { font-size: 0.85rem; color: var(--muted); line-height: 1.55; }
+  .card p b { color: var(--text-dim); font-weight: 600; }
+  .flow-num {
+    flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--accent-soft); color: #c7cbff; border: 1px solid var(--accent);
+    font-size: 0.8rem; font-weight: 700;
+  }
+
+  button, a.btn { font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+  .btn-primary {
+    background: var(--accent); color: #fff; border: 0; border-radius: 10px;
+    padding: 0.55rem 1.3rem; font-size: 0.9rem; font-weight: 600; width: fit-content;
+  }
+  .btn-primary:hover:not(:disabled) { background: #757af5; }
+  .btn-primary:disabled { opacity: 0.45; cursor: default; }
+  .btn-soft {
+    background: rgb(255 255 255 / 0.06); color: var(--text-dim);
+    border: 1px solid var(--border); border-radius: 8px; padding: 0.3rem 0.8rem; font-size: 0.8rem;
+  }
+  .btn-soft:hover:not(:disabled) { background: rgb(255 255 255 / 0.1); }
+  .btn-soft:disabled { opacity: 0.4; cursor: default; }
+  .btn-danger { border-color: rgb(248 113 113 / 0.4); color: #fca5a5; }
+  .btn-danger:hover:not(:disabled) { background: rgb(248 113 113 / 0.12); }
+
+  select {
+    background: var(--input-bg); border: 1px solid var(--input-border); color: var(--text-dim);
+    border-radius: 8px; padding: 0.4rem 0.6rem; font: inherit; font-size: 0.85rem;
+  }
+  select option, select optgroup { background: var(--input-bg); color: var(--text-dim); }
+
+  .warn {
+    border: 1px solid rgb(248 113 113 / 0.4); background: rgb(248 113 113 / 0.08);
+    border-radius: 10px; padding: 0.6rem 0.9rem; font-size: 0.82rem; color: #fca5a5;
+  }
+
+  .dropzone {
+    border: 2px dashed var(--input-border); border-radius: 12px;
+    padding: 1.4rem 1rem; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+    color: var(--muted); font-size: 0.88rem;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--accent); background: var(--accent-soft); color: #c7cbff; }
+  .dropzone b { color: var(--text-dim); }
+
+  .uploads { display: flex; flex-direction: column; gap: 0.45rem; }
+  .up-row {
+    display: grid; grid-template-columns: minmax(0,1fr) 110px minmax(0,1.4fr) 100px;
+    gap: 0.7rem; align-items: center; font-size: 0.8rem;
+    padding: 0.4rem 0.65rem; border: 1px solid var(--border); border-radius: 8px;
+  }
+  @media (max-width: 620px) { .up-row { grid-template-columns: minmax(0,1fr) 90px; } .up-row .bar, .up-row .up-detail { grid-column: span 2; } }
+  .up-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+  .up-state { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .up-state.ok { color: var(--ok); }
+  .up-state.err { color: var(--err); }
+  .bar { height: 6px; border-radius: 999px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #6366f1, #22d3ee); transition: width 0.25s ease; }
+  .bar.indet > i { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+  .up-detail { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .toolbar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .toolbar .note { font-size: 0.78rem; color: var(--muted); }
+  .toolbar .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 0.2rem; }
+
+  .filelist { display: flex; flex-direction: column; gap: 0.35rem; }
+  .file-entry { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.65rem; }
+  .file-row { display: flex; gap: 0.65rem; align-items: center; font-size: 0.84rem; }
+  .file-row input[type="checkbox"] { accent-color: var(--accent); width: 0.95rem; height: 0.95rem; flex: none; cursor: pointer; }
+  .file-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); cursor: pointer; }
+  .file-row .size { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; font-size: 0.78rem; }
+  .file-empty { color: var(--muted); font-size: 0.82rem; opacity: 0.7; padding: 0.3rem 0.2rem; }
+
+  /* Progreso de conversión, integrado dentro de la propia fila */
+  .file-progress { display: flex; gap: 0.7rem; align-items: center; margin-top: 0.45rem; font-size: 0.76rem; }
+  .file-progress .st { flex: none; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); min-width: 6.5rem; }
+  .file-progress .st.done { color: var(--ok); }
+  .file-progress .st.error, .file-progress .st.cancelled { color: var(--err); }
+  .file-progress .bar { flex: 1; }
+  .file-progress .pct { flex: none; min-width: 3.5rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .file-progress .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .file-progress .msg a { color: #a5b4fc; }
+
+  .urls { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .urls code {
+    background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 8px;
+    padding: 0.25rem 0.6rem; font-size: 0.78rem; color: #a5f3fc;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="head">
+    <h1>Conversor de ficheros</h1>
+    <span class="chip">servicio local</span>
+  </header>
+
+  <!-- ═══ FLUJO 1: en el navegador ═══ -->
+  <section class="card">
+    <h2><span class="flow-num">1</span> Convertir en tu navegador
+        <span class="chip lime">100 % local — no se sube nada</span></h2>
+    <p>Cientos de formatos, incluso cruzando medios (AVI→PDF, MIDI→MP3). Tu navegador
+       descarga los motores de conversión (ffmpeg, ImageMagick…) <b>solo la primera
+       vez</b> — después quedan en la caché del navegador — y convierte en tu propio
+       dispositivo: <b>ningún fichero sale de él</b>, ni siquiera hacia este servidor.
+       Admite <b>lote</b>: selecciona o arrastra varios ficheros del mismo tipo y se
+       convierten todos de una vez.</p>
+    <div class="warn" id="not-built" hidden>
+      El conversor no está compilado. En la carpeta del proyecto ejecuta
+      <b>npm install &amp;&amp; npm run build</b> y recarga esta página.
+    </div>
+    <a class="btn btn-primary" href="/convert/">Abrir el conversor →</a>
+  </section>
+
+  <!-- ═══ FLUJO 2: en el servidor ═══ -->
+  <section class="card">
+    <h2><span class="flow-num">2</span> Convertir en el servidor
+        <span class="chip lime">sin límite de tamaño</span></h2>
+    <p>Para ficheros enormes o para dejar el trabajo en el PC del servidor: el fichero
+       se <b>sube por streaming</b> a disco (trozos de 1 MiB, sin límite), lo convierte
+       el <b>ffmpeg nativo del servidor</b> y el resultado queda en esta lista para
+       descargarlo desde cualquier dispositivo. Marca varios ficheros para operar
+       <b>en lote</b>.</p>
+    <div class="warn" id="no-ffmpeg" hidden>
+      No hay <b>ffmpeg</b> en el servidor: la conversión remota está desactivada
+      (la conversión en el navegador funciona igual). Instálalo con
+      <b>winget install Gyan.FFmpeg</b> o define <b>FFMPEG_BINARY</b>.
+    </div>
+
+    <input id="file-input" type="file" multiple hidden>
+    <div class="dropzone" id="dropzone">
+      <b>Haz clic para subir ficheros al servidor</b><br>o arrástralos aquí
+    </div>
+    <div class="uploads" id="uploads"></div>
+
+    <div class="toolbar">
+      <label class="note" style="display:flex; align-items:center; gap:0.4rem;">
+        <input type="checkbox" id="check-all" autocomplete="off" style="accent-color: var(--accent);"> Todos
+      </label>
+      <span class="note">Con la selección:</span>
+      <select id="target" autocomplete="off"></select>
+      <button class="btn-primary" id="btn-convert" disabled>Convertir</button>
+      <span class="sep"></span>
+      <button class="btn-soft" id="btn-download-sel" disabled>Descargar</button>
+      <button class="btn-soft" id="btn-delete-sel" disabled>Eliminar</button>
+      <button class="btn-soft" id="btn-dl-del-sel" disabled title="Descarga cada fichero y lo borra del servidor al completarse la descarga">Descargar y eliminar</button>
+      <button class="btn-soft btn-danger" id="btn-cancel-sel" hidden>Cancelar conversión</button>
+      <span class="sep"></span>
+      <button class="btn-soft" id="refresh">Actualizar</button>
+    </div>
+
+    <div class="filelist" id="filelist"><div class="file-empty">Cargando…</div></div>
+
+    <div class="toolbar">
+      <button class="btn-soft" id="btn-outputs">▸ Importar del servidor <span id="outputs-count"></span></button>
+    </div>
+    <div id="outputs-panel" hidden>
+      <p style="font-size:0.78rem;">Convertidos por el servidor (carpeta <b>outputs/</b>):
+         no se mezclan con el listado principal hasta que los importes — por ejemplo
+         para volver a convertirlos a otro formato.</p>
+      <div class="toolbar" style="margin:0.5rem 0;">
+        <button class="btn-soft" id="btn-import-all" disabled>Importar todos</button>
+      </div>
+      <div class="filelist" id="outputslist"><div class="file-empty">Vacío.</div></div>
+    </div>
+  </section>
+
+  <!-- Acceso -->
+  <section class="card">
+    <h2>Acceso desde otros dispositivos</h2>
+    <p>Este servicio escucha en todas las interfaces. Desde el móvil u otro PC de la
+       misma red entra en:</p>
+    <div class="urls" id="urls"></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = {
+  selected: new Set(),
+  serverConvert: false,
+  jobsTimer: null,
+  hadActive: false,
+  watched: new Set(),   // ids de trabajos vistos activos en ESTA sesión de página
+};
+
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let u = -1;
+  do { n /= 1024; u++; } while (n >= 1024 && u < units.length - 1);
+  return n.toFixed(n >= 100 ? 0 : 1) + " " + units[u];
+}
+function fmtSpeed(bps) { return fmtSize(bps) + "/s"; }
+
+// ── Info del servicio ────────────────────────────────────────────────────────
+async function loadInfo() {
+  const d = await (await fetch("/api/info")).json();
+  $("not-built").hidden = !!d.converter_built;
+  state.serverConvert = !!d.server_convert;
+  $("no-ffmpeg").hidden = state.serverConvert;
+  const urls = $("urls");
+  urls.innerHTML = "";
+  const scheme = location.protocol === "https:" ? "https" : "http";
+  const suffix = d.auth && d.token ? `/?token=${encodeURIComponent(d.token)}` : "/";
+  for (const h of ["localhost", ...(d.ips || [])]) {
+    const code = document.createElement("code");
+    code.textContent = `${scheme}://${h}:${d.port}${suffix}`;
+    urls.appendChild(code);
+  }
+  if (state.serverConvert) {
+    const t = await (await fetch("/api/convert/info")).json();
+    const sel = $("target");
+    const labels = { video: "Vídeo", audio: "Audio", image: "Imagen" };
+    for (const [group, formats] of Object.entries(t.targets || {})) {
+      const og = document.createElement("optgroup");
+      og.label = labels[group] || group;
+      for (const f of formats) og.appendChild(new Option(f, f));
+      sel.appendChild(og);
+    }
+    sel.value = "mp4";
+  }
+  syncToolbar();
+}
+
+function syncToolbar() {
+  const n = state.selected.size;
+  $("btn-convert").disabled = !state.serverConvert || n === 0;
+  $("btn-convert").textContent = n > 1 ? `Convertir (${n})` : "Convertir";
+  $("btn-download-sel").disabled = n === 0;
+  $("btn-delete-sel").disabled = n === 0;
+  $("btn-dl-del-sel").disabled = n === 0;
+  // "Todos" refleja el estado real de la selección (nunca aparece marcado solo).
+  const boxes = document.querySelectorAll('#filelist input[type="checkbox"]');
+  $("check-all").checked = boxes.length > 0 && n >= boxes.length;
+}
+
+// ── Lista de ficheros del servidor ───────────────────────────────────────────
+async function loadList() {
+  const box = $("filelist");
+  let d;
+  try {
+    d = await (await fetch("/api/list")).json();
+  } catch {
+    box.innerHTML = '<div class="file-empty">No se pudo cargar la lista.</div>';
+    return;
+  }
+  const present = new Set((d.files || []).map((f) => f.name));
+  for (const n of [...state.selected]) if (!present.has(n)) state.selected.delete(n);
+
+  box.innerHTML = "";
+  if (!d.files || !d.files.length) {
+    box.innerHTML = '<div class="file-empty">No hay ficheros en el servidor todavía.</div>';
+    syncToolbar();
+    return;
+  }
+  for (const f of d.files) {
+    const entry = document.createElement("div");
+    entry.className = "file-entry";
+    entry.dataset.name = f.name;
+    const row = document.createElement("div");
+    row.className = "file-row";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.autocomplete = "off";
+    check.checked = state.selected.has(f.name);
+    check.onchange = () => {
+      check.checked ? state.selected.add(f.name) : state.selected.delete(f.name);
+      syncToolbar();
+    };
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = f.name;
+    name.title = f.name;
+    name.onclick = () => { check.checked = !check.checked; check.onchange(); };
+    const size = document.createElement("span");
+    size.className = "size";
+    size.textContent = fmtSize(f.size);
+    const web = document.createElement("a");
+    web.className = "btn btn-soft";
+    web.textContent = "Web";
+    web.title = "Abrir en el conversor del navegador (flujo 1) con este fichero precargado";
+    web.href = "/convert/?load=" + encodeURIComponent(f.name);
+    const dl = document.createElement("a");
+    dl.className = "btn btn-soft";
+    dl.textContent = "Descargar";
+    dl.href = "/files/" + encodeURIComponent(f.name);
+    const del = document.createElement("button");
+    del.className = "btn-soft btn-danger";
+    del.textContent = "Borrar";
+    del.onclick = async () => {
+      if (!confirm(`¿Borrar "${f.name}"?`)) return;
+      await apiDelete(f.name);
+      loadList();
+    };
+    row.append(check, name, size, web, dl, del);
+    entry.appendChild(row);
+    box.appendChild(entry);
+  }
+  syncToolbar();
+  refreshJobs();      // volver a pintar el progreso sobre las filas nuevas
+}
+$("refresh").onclick = loadList;
+$("check-all").onchange = (e) => {
+  // Capturar el valor ANTES del bucle: el onchange de cada fila llama a
+  // syncToolbar(), que reajusta este mismo checkbox a mitad de recorrido
+  // (sin esto, cada clic solo marcaba un fichero más).
+  const want = e.target.checked;
+  document.querySelectorAll('#filelist input[type="checkbox"]').forEach((c) => {
+    if (c.checked !== want) { c.checked = want; c.onchange(); }
+  });
+  e.target.checked = want;
+};
+
+async function apiDelete(name) {
+  await fetch("/api/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+// ── Acciones sobre la selección ──────────────────────────────────────────────
+function triggerDownload(name, andDelete) {
+  const a = document.createElement("a");
+  a.href = "/files/" + encodeURIComponent(name) + (andDelete ? "?then=delete" : "");
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function downloadSelection(andDelete) {
+  const names = [...state.selected];
+  for (let i = 0; i < names.length; i++) {
+    triggerDownload(names[i], andDelete);
+    // Pausa corta entre descargas para no atragantar al navegador.
+    if (i < names.length - 1) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (andDelete) {
+    // El servidor borra cada fichero al completarse su descarga: refrescar
+    // la lista unas cuantas veces para que se vea desaparecer.
+    for (const ms of [3000, 10000, 30000]) setTimeout(loadList, ms);
+  }
+}
+$("btn-download-sel").onclick = () => downloadSelection(false);
+$("btn-dl-del-sel").onclick = () => downloadSelection(true);
+
+$("btn-delete-sel").onclick = async () => {
+  const names = [...state.selected];
+  if (!names.length) return;
+  if (!confirm(`¿Borrar ${names.length} fichero(s) del servidor?`)) return;
+  for (const name of names) await apiDelete(name);
+  loadList();
+};
+
+// ── Conversión en el servidor (lote) ─────────────────────────────────────────
+$("btn-convert").onclick = async () => {
+  const names = [...state.selected];
+  if (!names.length) return;
+  const resp = await fetch("/api/convert", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names, target: $("target").value }),
+  });
+  const d = await resp.json();
+  if (d.errors && d.errors.length) alert(d.errors.join("\n"));
+  refreshJobs();
+};
+
+$("btn-cancel-sel").onclick = async () => {
+  for (const job of state.activeJobs || []) {
+    if (state.selected.has(job.name)) {
+      await fetch("/api/jobs/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id }),
+      });
+    }
+  }
+  refreshJobs();
+};
+
+/** Pinta el estado de conversión DENTRO de la fila de cada fichero de origen. */
+async function refreshJobs() {
+  let d;
+  try {
+    d = await (await fetch("/api/jobs")).json();
+  } catch { return; }
+  const jobs = d.jobs || [];
+  for (const j of jobs) {
+    if (j.state === "queued" || j.state === "running") state.watched.add(j.id);
+  }
+  // Último trabajo por fichero de origen (si se relanza, manda el más nuevo),
+  // ignorando el historial de sesiones anteriores: solo se pinta el estado de
+  // trabajos que esta página ha visto activos.
+  const byName = new Map();
+  for (const j of jobs) {
+    if (state.watched.has(j.id)) byName.set(j.name, j);
+  }
+  const active = jobs.filter((j) => j.state === "queued" || j.state === "running");
+  state.activeJobs = active;
+  $("btn-cancel-sel").hidden = !active.some((j) => state.selected.has(j.name));
+
+  for (const entry of document.querySelectorAll("#filelist .file-entry")) {
+    const job = byName.get(entry.dataset.name);
+    let prog = entry.querySelector(".file-progress");
+    // Sin trabajo, o ya terminado hace tiempo: sin sub-fila de progreso.
+    if (!job) { if (prog) prog.remove(); continue; }
+    if (!prog) {
+      prog = document.createElement("div");
+      prog.className = "file-progress";
+      prog.innerHTML = `<span class="st"></span><div class="bar"><i></i></div>
+        <span class="pct"></span><span class="msg"></span>
+        <button class="btn-soft btn-danger cancel" type="button">Cancelar</button>`;
+      prog.querySelector(".cancel").onclick = () => fetch("/api/jobs/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: prog.dataset.jobId }),
+      });
+      entry.appendChild(prog);
+    }
+    prog.dataset.jobId = job.id;
+    const st = prog.querySelector(".st");
+    st.textContent = { queued: "En cola → " + job.target, running: "→ " + job.target,
+                       done: "Hecho → " + job.target, error: "Error",
+                       cancelled: "Cancelado" }[job.state] || job.state;
+    st.className = "st " + job.state;
+    const bar = prog.querySelector(".bar");
+    bar.classList.toggle("indet", job.state === "running" && job.percent == null);
+    bar.querySelector("i").style.width =
+      (job.state === "done" ? 100 : (job.percent || 0)) + "%";
+    const pct = prog.querySelector(".pct");
+    pct.textContent = (job.state === "running" && job.percent != null)
+      ? job.percent.toFixed(1) + " %" : "";
+    const msg = prog.querySelector(".msg");
+    msg.innerHTML = "";
+    if (job.state === "done" && job.output) {
+      // El resultado vive en storage/outputs/ (no en el listado principal).
+      const base = job.output.split("/").pop();
+      const a = document.createElement("a");
+      a.textContent = base;
+      a.href = "/files/outputs/" + encodeURIComponent(base);
+      msg.appendChild(a);
+    } else if (job.state === "error") {
+      msg.textContent = job.error || "";
+      msg.title = job.error || "";
+    }
+    prog.querySelector(".cancel").hidden =
+      job.state !== "queued" && job.state !== "running";
+  }
+
+  // Sondeo mientras haya trabajos vivos; al terminar el último, refrescar la
+  // lista para que aparezcan los ficheros convertidos.
+  if (active.length && !state.jobsTimer) {
+    state.hadActive = true;
+    state.jobsTimer = setInterval(refreshJobs, 800);
+  } else if (!active.length && state.jobsTimer) {
+    clearInterval(state.jobsTimer);
+    state.jobsTimer = null;
+    if (state.hadActive) { state.hadActive = false; loadList(); loadOutputs(); }
+  }
+}
+
+// ── Convertidos del servidor (outputs/) e importación ───────────────────────
+async function loadOutputs() {
+  let d;
+  try {
+    d = await (await fetch("/api/list-outputs")).json();
+  } catch { return; }
+  const files = d.files || [];
+  $("outputs-count").textContent = files.length ? `(${files.length})` : "";
+  $("btn-import-all").disabled = files.length === 0;
+  const box = $("outputslist");
+  box.innerHTML = "";
+  if (!files.length) {
+    box.innerHTML = '<div class="file-empty">No hay convertidos pendientes de importar.</div>';
+    return;
+  }
+  for (const f of files) {
+    const entry = document.createElement("div");
+    entry.className = "file-entry";
+    const row = document.createElement("div");
+    row.className = "file-row";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = f.name;
+    name.title = f.name;
+    const size = document.createElement("span");
+    size.className = "size";
+    size.textContent = fmtSize(f.size);
+    const imp = document.createElement("button");
+    imp.className = "btn-soft";
+    imp.style.borderColor = "var(--accent)";
+    imp.style.color = "#c7cbff";
+    imp.textContent = "Importar";
+    imp.title = "Mover al listado principal (para poder volver a convertirlo)";
+    imp.onclick = () => importOutputs([f.name]);
+    const dl = document.createElement("a");
+    dl.className = "btn btn-soft";
+    dl.textContent = "Descargar";
+    dl.href = "/files/outputs/" + encodeURIComponent(f.name);
+    const del = document.createElement("button");
+    del.className = "btn-soft btn-danger";
+    del.textContent = "Borrar";
+    del.onclick = async () => {
+      if (!confirm(`¿Borrar "${f.name}"?`)) return;
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "outputs/" + f.name }),
+      });
+      loadOutputs();
+    };
+    row.append(name, size, imp, dl, del);
+    entry.appendChild(row);
+    box.appendChild(entry);
+  }
+}
+
+async function importOutputs(names) {
+  const d = await (await fetch("/api/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names }),
+  })).json();
+  if (d.errors && d.errors.length) alert(d.errors.join("\n"));
+  loadOutputs();
+  loadList();
+}
+
+$("btn-outputs").onclick = () => {
+  const panel = $("outputs-panel");
+  panel.hidden = !panel.hidden;
+  $("btn-outputs").firstChild.textContent = (panel.hidden ? "▸" : "▾") + " Importar del servidor ";
+  if (!panel.hidden) loadOutputs();
+};
+$("btn-import-all").onclick = async () => {
+  const d = await (await fetch("/api/list-outputs")).json();
+  const names = (d.files || []).map((f) => f.name);
+  if (names.length) await importOutputs(names);
+};
+
+// ── Subida en streaming (XHR: progreso real, el File se lee del disco) ──────
+function uploadFile(file) {
+  const row = document.createElement("div");
+  row.className = "up-row";
+  row.innerHTML = `
+    <span class="up-name"></span>
+    <span class="up-state">Subiendo…</span>
+    <div class="bar"><i></i></div>
+    <span class="up-detail"></span>`;
+  row.querySelector(".up-name").textContent = file.name;
+  row.querySelector(".up-name").title = file.name;
+  $("uploads").appendChild(row);
+
+  const bar = row.querySelector(".bar > i");
+  const stateEl = row.querySelector(".up-state");
+  const detail = row.querySelector(".up-detail");
+  const started = Date.now();
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    bar.style.width = (e.loaded / e.total) * 100 + "%";
+    const secs = (Date.now() - started) / 1000;
+    detail.textContent = `${fmtSize(e.loaded)} / ${fmtSize(e.total)}` +
+      (secs > 0.5 ? ` · ${fmtSpeed(e.loaded / secs)}` : "");
+  };
+  xhr.onload = () => {
+    let resp = {};
+    try { resp = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status === 200 && resp.ok) {
+      bar.style.width = "100%";
+      stateEl.textContent = "Completado";
+      stateEl.className = "up-state ok";
+      if (resp.name && resp.name !== file.name) detail.textContent = "Guardado como " + resp.name;
+      loadList();
+    } else {
+      stateEl.textContent = "Error";
+      stateEl.className = "up-state err";
+      detail.textContent = resp.error || `HTTP ${xhr.status}`;
+    }
+  };
+  xhr.onerror = () => {
+    stateEl.textContent = "Error";
+    stateEl.className = "up-state err";
+    detail.textContent = "Conexión perdida";
+  };
+  xhr.send(file);   // el navegador lee el File del disco en streaming
+}
+
+const dz = $("dropzone");
+dz.onclick = () => $("file-input").click();
+$("file-input").onchange = (e) => {
+  [...e.target.files].forEach(uploadFile);
+  e.target.value = "";
+};
+dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
+dz.ondragleave = () => dz.classList.remove("drag");
+dz.ondrop = (e) => {
+  e.preventDefault();
+  dz.classList.remove("drag");
+  [...e.dataTransfer.files].forEach(uploadFile);
+};
+
+// "Todos" nunca debe aparecer marcado al cargar (el navegador a veces
+// restaura el estado del formulario y parecería un bug con el botón apagado).
+$("check-all").checked = false;
+loadInfo();
+loadList();
+loadOutputs();
+</script>
+</body>
+</html>

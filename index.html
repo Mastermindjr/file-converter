@@ -19,31 +19,32 @@
 </head>
 <body>
 
-  <input id="file-input" type="file">
+  <input id="file-input" type="file" multiple>
 
+  <a id="home-link" href="/">← Inicio del servicio</a>
   <a id="commit-id" href="https://github.com/p2r3/convert"></a>
 
   <div id="file-area">
-    <h2>Click to add your file</h2>
-    <p id="drop-hint-text">or drag and drop it here</p>
+    <h2>Haz clic para añadir tus ficheros</h2>
+    <p id="drop-hint-text">o arrástralos aquí (varios a la vez = conversión en lote)</p>
   </div>
   <div id="side-panel">
-    <button id="mode-button">Advanced mode</button>
+    <button id="mode-button">Modo avanzado</button>
   </div>
 
   <div id="format-containers">
 
     <div id="from-container" class="format-container">
-      <h2>Convert from:</h2>
-      <input type="text" id="search-from" class="search" placeholder="Search">
+      <h2>Convertir de:</h2>
+      <input type="text" id="search-from" class="search" placeholder="Buscar">
       <div id="from-list" class="format-list">
 
       </div>
     </div>
 
     <div id="to-container" class="format-container">
-      <h2>Convert to:</h2>
-      <input type="text" id="search-to" class="search" placeholder="Search">
+      <h2>Convertir a:</h2>
+      <input type="text" id="search-to" class="search" placeholder="Buscar">
       <div id="to-list" class="format-list">
 
       </div>
@@ -51,11 +52,11 @@
 
   </div>
 
-  <button id="convert-button" class="disabled">Convert</button>
+  <button id="convert-button" class="disabled">Convertir</button>
 
   <div id="popup-bg"></div>
   <div id="popup">
-    <h2>Loading tools...</h2>
+    <h2>Cargando herramientas…</h2>
   </div>
 
   <script type="module" src="src/main.ts"></script>

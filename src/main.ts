@@ -32,8 +32,17 @@ const ui = {
  * @param string Substring for which to search.
  */
 const filterButtonList = (list: HTMLDivElement, string: string) => {
+  // Sin texto de búsqueda mandan los grupos (colapsados/expandidos/ver más).
+  if (!string.trim()) {
+    applyGroupVisibility(list);
+    return;
+  }
   for (const button of Array.from(list.children)) {
     if (!(button instanceof HTMLButtonElement)) continue;
+    if (button.classList.contains("show-more")) {
+      button.style.display = "none";      // buscando se muestran todos
+      continue;
+    }
     const formatIndex = button.getAttribute("format-index");
     let hasExtension = false;
     if (formatIndex) {
@@ -47,6 +56,19 @@ const filterButtonList = (list: HTMLDivElement, string: string) => {
       button.style.display = "";
     }
   }
+  // Ocultar las cabeceras de grupo que se quedan sin resultados visibles.
+  let header: HTMLElement | null = null;
+  let groupHasVisible = false;
+  for (const child of Array.from(list.children)) {
+    if (child instanceof HTMLElement && child.classList.contains("group-header")) {
+      if (header) header.style.display = groupHasVisible ? "" : "none";
+      header = child;
+      groupHasVisible = false;
+    } else if (child instanceof HTMLButtonElement && child.style.display !== "none") {
+      groupHasVisible = true;
+    }
+  }
+  if (header) header.style.display = groupHasVisible ? "" : "none";
 }
 
 /**
@@ -74,39 +96,24 @@ ui.fileSelectArea.onclick = () => {
 };
 
 /**
- * Validates and stores user selected files. Works for both manual
- * selection and file drag-and-drop.
- * @param event Either a file input element's "change" event,
- * or a "drop" event.
+ * Validates and stores the given files as the conversion input, and
+ * auto-selects the matching input format. Used by the file picker,
+ * drag-and-drop, clipboard paste, and the local service's file bridge
+ * (`?load=<name>` preloading).
  */
-const fileSelectHandler = (event: Event) => {
+const loadFiles = (files: File[]) => {
 
-  let inputFiles;
-
-  if (event instanceof DragEvent) {
-    inputFiles = event.dataTransfer?.files;
-    if (inputFiles) event.preventDefault();
-  } else if (event instanceof ClipboardEvent) {
-    inputFiles = event.clipboardData?.files;
-  } else {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    inputFiles = target.files;
-  }
-
-  if (!inputFiles) return;
-  const files = Array.from(inputFiles);
   if (files.length === 0) return;
 
   if (files.some(c => c.type !== files[0].type)) {
-    return alert("All input files must be of the same type.");
+    return alert("Todos los ficheros de entrada deben ser del mismo tipo.");
   }
   files.sort((a, b) => a.name === b.name ? 0 : (a.name < b.name ? -1 : 1));
   selectedFiles = files;
 
   ui.fileSelectArea.innerHTML = `<h2>
     ${files[0].name}
-    ${files.length > 1 ? `<br>... and ${files.length - 1} more` : ""}
+    ${files.length > 1 ? `<br>… y ${files.length - 1} más` : ""}
   </h2>`;
 
   // Common MIME type adjustments (to match "mime" library)
@@ -158,6 +165,66 @@ const fileSelectHandler = (event: Event) => {
 
 };
 
+/**
+ * Validates and stores user selected files. Works for both manual
+ * selection and file drag-and-drop.
+ * @param event Either a file input element's "change" event,
+ * or a "drop" event.
+ */
+const fileSelectHandler = (event: Event) => {
+
+  let inputFiles;
+
+  if (event instanceof DragEvent) {
+    inputFiles = event.dataTransfer?.files;
+    if (inputFiles) event.preventDefault();
+  } else if (event instanceof ClipboardEvent) {
+    inputFiles = event.clipboardData?.files;
+  } else {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    inputFiles = target.files;
+  }
+
+  if (!inputFiles) return;
+  loadFiles(Array.from(inputFiles));
+
+};
+
+// Files requested through the local service's file bridge
+// (/convert/?load=<name>): preloaded after the format list is ready,
+// and converted outputs are saved back to the bridge.
+const bridgeLoadNames = new URLSearchParams(location.search).getAll("load");
+
+/** Fetches the bridge files named in `?load=` and loads them as input. */
+async function loadFromBridge () {
+  if (bridgeLoadNames.length === 0) return;
+  try {
+    const files: File[] = [];
+    for (const name of bridgeLoadNames) {
+      const resp = await fetch("/files/" + encodeURIComponent(name));
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} al pedir "${name}"`);
+      files.push(new File([await resp.blob()], name));
+    }
+    loadFiles(files);
+  } catch (e) {
+    alert("No se pudo cargar el fichero del puente:\n" + e);
+  }
+}
+
+/** Uploads a converted output back to the file bridge. Returns success. */
+async function saveToBridge (bytes: Uint8Array, name: string) {
+  try {
+    const resp = await fetch("/api/upload?name=" + encodeURIComponent(name), {
+      method: "POST",
+      body: new Blob([bytes as BlobPart]),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 // Add the file selection handler to both the file input element and to
 // the window as a drag-and-drop event, and to the clipboard paste event.
 ui.fileInput.addEventListener("change", fileSelectHandler);
@@ -182,6 +249,20 @@ window.hidePopup = function () {
   ui.popupBackground.style.display = "none";
 }
 
+/**
+ * Ventana de progreso: título, detalle y barra con porcentaje.
+ * @param percent 0-100, o null para la animación indeterminada.
+ */
+function showProgressPopup (title: string, detail: string, percent: number | null) {
+  const pct = percent === null ? null : Math.max(0, Math.min(100, percent));
+  window.showPopup(
+    `<h2>${title}</h2>
+    <p>${detail}</p>
+    <div class="progress-track${pct === null ? " indet" : ""}"><i style="width:${pct === null ? 30 : pct}%"></i></div>
+    <p class="progress-pct">${pct === null ? "&nbsp;" : pct.toFixed(0) + " %"}</p>`
+  );
+}
+
 const allOptions: Array<{ format: FileFormat, handler: FormatHandler }> = [];
 
 window.supportedFormatCache = new Map();
@@ -196,11 +277,148 @@ window.printSupportedFormatCache = () => {
 }
 
 
+// ── Agrupación de formatos por tipo (Vídeo, Audio, Imagen…) ────────────────
+// El grupo sale de `format.category` y, si falta, del tipo MIME principal.
+
+const GROUP_ORDER = [
+  "video", "audio", "image", "vector", "document", "text", "spreadsheet",
+  "presentation", "font", "archive", "data", "code", "database", "model",
+  "application", "other",
+];
+const GROUP_LABELS: Record<string, string> = {
+  video: "Vídeo", audio: "Audio", image: "Imagen", vector: "Imagen vectorial",
+  document: "Documento", text: "Texto", spreadsheet: "Hoja de cálculo",
+  presentation: "Presentación", font: "Tipografía",
+  archive: "Comprimidos y paquetes", data: "Datos", code: "Código",
+  database: "Base de datos", model: "Modelos 3D", application: "Aplicación",
+  other: "Otros",
+};
+
+function groupOfFormat (format: FileFormat): string {
+  let category = format.category;
+  if (Array.isArray(category)) category = category[0];
+  if (category && GROUP_ORDER.includes(category)) return category;
+  const major = (format.mime || "").split("/")[0];
+  if (GROUP_ORDER.includes(major)) return major;
+  return "other";
+}
+
+// Formatos "de andar por casa" de cada grupo: al expandir un grupo se muestran
+// estos primero y el resto queda tras el botón "Ver N formatos más…".
+const COMMON_FORMATS: Record<string, string[]> = {
+  video: ["mp4", "mkv", "webm", "avi", "mov", "gif"],
+  audio: ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus"],
+  image: ["png", "jpg", "webp", "bmp", "gif", "ico"],
+  document: ["pdf", "docx", "txt", "epub", "html"],
+};
+
+type GroupEntry = { button: HTMLButtonElement, format: FileFormat };
+
+function pushToGroup (
+  groups: Map<string, GroupEntry[]>,
+  format: FileFormat,
+  button: HTMLButtonElement,
+) {
+  const key = groupOfFormat(format);
+  let bucket = groups.get(key);
+  if (!bucket) {
+    bucket = [];
+    groups.set(key, bucket);
+  }
+  bucket.push({ button, format });
+}
+
+/**
+ * Aplica la visibilidad según el estado de cada grupo (sin filtro de búsqueda):
+ * colapsado -> nada; expandido -> comunes + "ver más"; con "ver más" pulsado
+ * (clase show-all en la cabecera) -> todo.
+ */
+function applyGroupVisibility (list: HTMLDivElement) {
+  let header: HTMLElement | null = null;
+  for (const child of Array.from(list.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.classList.contains("group-header")) {
+      header = child;
+      header.style.display = "";
+      continue;
+    }
+    if (!header) continue;
+    const collapsed = header.classList.contains("collapsed");
+    const showAll = header.classList.contains("show-all");
+    if (child.classList.contains("show-more")) {
+      child.style.display = (collapsed || showAll) ? "none" : "";
+    } else if (child.classList.contains("fmt-extra")) {
+      child.style.display = (!collapsed && showAll) ? "" : "none";
+    } else {
+      child.style.display = collapsed ? "none" : "";
+    }
+  }
+}
+
+/**
+ * Vuelca los botones en la lista agrupados por tipo: cabecera plegable por
+ * grupo (colapsado por defecto), formatos comunes primero y el resto en orden
+ * alfabético tras un "Ver N formatos más…".
+ */
+function renderGroupedList (list: HTMLDivElement, groups: Map<string, GroupEntry[]>) {
+  list.innerHTML = "";
+  for (const key of GROUP_ORDER) {
+    const items = groups.get(key);
+    if (!items || items.length === 0) continue;
+    items.sort((a, b) =>
+      (a.button.textContent || "").localeCompare(b.button.textContent || ""));
+
+    // Separar comunes (en el orden de COMMON_FORMATS) del resto.
+    const commons = COMMON_FORMATS[key] || [];
+    const indexOfCommon = (format: FileFormat) => {
+      const ext = (format.extension || format.format || "").toLowerCase();
+      return commons.indexOf(ext === "jpeg" ? "jpg" : ext);
+    };
+    const common = items.filter(it => indexOfCommon(it.format) >= 0)
+      .sort((a, b) => indexOfCommon(a.format) - indexOfCommon(b.format));
+    const extra = common.length ? items.filter(it => indexOfCommon(it.format) < 0) : [];
+    const plain = common.length ? [] : items;
+
+    const header = document.createElement("div");
+    header.className = "group-header collapsed";
+    header.innerHTML = `<span class="chev">▸</span> ` +
+      `${GROUP_LABELS[key] || key} <span class="count">(${items.length})</span>`;
+    header.onclick = () => {
+      header.classList.toggle("collapsed");
+      applyGroupVisibility(list);
+    };
+    list.appendChild(header);
+
+    for (const it of common) list.appendChild(it.button);
+    for (const it of plain) list.appendChild(it.button);
+    if (extra.length) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "show-more";
+      more.textContent = `Ver ${extra.length} formatos más…`;
+      more.onclick = () => {
+        header.classList.add("show-all");
+        applyGroupVisibility(list);
+      };
+      list.appendChild(more);
+      for (const it of extra) {
+        it.button.classList.add("fmt-extra");
+        list.appendChild(it.button);
+      }
+    }
+  }
+  applyGroupVisibility(list);
+}
+
 async function buildOptionList () {
 
   allOptions.length = 0;
   ui.inputList.innerHTML = "";
   ui.outputList.innerHTML = "";
+  const seenInputs = new Set<string>();
+  const seenOutputs = new Set<string>();
+  const inputGroups = new Map<string, GroupEntry[]>();
+  const outputGroups = new Map<string, GroupEntry[]>();
 
   for (const handler of handlers) {
     if (!window.supportedFormatCache.has(handler.name)) {
@@ -227,14 +445,9 @@ async function buildOptionList () {
       // In simple mode, display each input/output format only once
       let addToInputs = true, addToOutputs = true;
       if (simpleMode) {
-        addToInputs = !Array.from(ui.inputList.children).some(c => {
-          const currFormat = allOptions[parseInt(c.getAttribute("format-index") || "")]?.format;
-          return currFormat?.mime === format.mime && currFormat?.format === format.format;
-        });
-        addToOutputs = !Array.from(ui.outputList.children).some(c => {
-          const currFormat = allOptions[parseInt(c.getAttribute("format-index") || "")]?.format;
-          return currFormat?.mime === format.mime && currFormat?.format === format.format;
-        });
+        const key = `${format.mime}|${format.format}`;
+        addToInputs = !seenInputs.has(key);
+        addToOutputs = !seenOutputs.has(key);
         if ((!format.from || !addToInputs) && (!format.to || !addToOutputs)) continue;
       }
 
@@ -272,16 +485,20 @@ async function buildOptionList () {
       if (format.from && addToInputs) {
         const clone = newOption.cloneNode(true) as HTMLButtonElement;
         clone.onclick = clickHandler;
-        ui.inputList.appendChild(clone);
+        pushToGroup(inputGroups, format, clone);
+        seenInputs.add(`${format.mime}|${format.format}`);
       }
       if (format.to && addToOutputs) {
         const clone = newOption.cloneNode(true) as HTMLButtonElement;
         clone.onclick = clickHandler;
-        ui.outputList.appendChild(clone);
+        pushToGroup(outputGroups, format, clone);
+        seenOutputs.add(`${format.mime}|${format.format}`);
       }
 
     }
   }
+  renderGroupedList(ui.inputList, inputGroups);
+  renderGroupedList(ui.outputList, outputGroups);
   window.traversionGraph.init(window.supportedFormatCache, handlers);
   filterButtonList(ui.inputList, ui.inputSearch.value);
   filterButtonList(ui.outputList, ui.outputSearch.value);
@@ -302,16 +519,17 @@ async function buildOptionList () {
   } finally {
     await buildOptionList();
     console.log("Built initial format list.");
+    await loadFromBridge();
   }
 })();
 
 ui.modeToggleButton.addEventListener("click", () => {
   simpleMode = !simpleMode;
   if (simpleMode) {
-    ui.modeToggleButton.textContent = "Advanced mode";
-    document.body.style.setProperty("--highlight-color", "#1C77FF");
+    ui.modeToggleButton.textContent = "Modo avanzado";
+    document.body.style.setProperty("--highlight-color", "#6366f1");
   } else {
-    ui.modeToggleButton.textContent = "Simple mode";
+    ui.modeToggleButton.textContent = "Modo simple";
     document.body.style.setProperty("--highlight-color", "#FF6F1C");
   }
   buildOptionList();
@@ -338,10 +556,18 @@ async function attemptConvertPath (files: FileData[], path: ConvertPathNode[]) {
     }
   }
 
-  ui.popupBox.innerHTML = `<h2>Finding conversion route...</h2>
-    <p>Trying <b>${pathString}</b>...</p>`;
-
-  for (let i = 0; i < path.length - 1; i ++) {
+  const totalSteps = path.length - 1;
+  for (let i = 0; i < totalSteps; i ++) {
+    const stepLabel = `Paso ${i + 1} de ${totalSteps}: ` +
+      `<b>${path[i].format.format} → ${path[i + 1].format.format}</b><br>` +
+      `<small>Ruta: ${pathString}</small>`;
+    showProgressPopup("Convirtiendo…", stepLabel, (i / totalSteps) * 100);
+    // Si el motor del paso informa de su avance (ffmpeg), se interpola dentro
+    // del tramo que le corresponde a este paso.
+    window.onEngineProgress = (frac) => {
+      const clamped = Math.max(0, Math.min(1, frac));
+      showProgressPopup("Convirtiendo…", stepLabel, ((i + clamped) / totalSteps) * 100);
+    };
     const handler = path[i + 1].handler;
     try {
       let supportedFormats = window.supportedFormatCache.get(handler.name);
@@ -378,8 +604,9 @@ async function attemptConvertPath (files: FileData[], path: ConvertPathNode[]) {
       deadEndAttempts.push(deadEndPath);
       window.traversionGraph.addDeadEndPath(path.slice(0, i + 2));
 
-      ui.popupBox.innerHTML = `<h2>Finding conversion route...</h2>
-        <p>Looking for a valid path...</p>`;
+      window.onEngineProgress = undefined;
+      showProgressPopup("Buscando ruta de conversión…",
+        "Esa ruta no funcionó; probando otra…", null);
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
       return null;
@@ -387,6 +614,7 @@ async function attemptConvertPath (files: FileData[], path: ConvertPathNode[]) {
     }
   }
 
+  window.onEngineProgress = undefined;
   return { files, path };
 
 }
@@ -422,14 +650,14 @@ ui.convertButton.onclick = async function () {
   const inputFiles = selectedFiles;
 
   if (inputFiles.length === 0) {
-    return alert("Select an input file.");
+    return alert("Elige un fichero de entrada.");
   }
 
   const inputButton = document.querySelector("#from-list .selected");
-  if (!inputButton) return alert("Specify input file format.");
+  if (!inputButton) return alert("Indica el formato de entrada.");
 
   const outputButton = document.querySelector("#to-list .selected");
-  if (!outputButton) return alert("Specify output file format.");
+  if (!outputButton) return alert("Indica el formato de salida.");
 
   const inputOption = allOptions[Number(inputButton.getAttribute("format-index"))];
   const outputOption = allOptions[Number(outputButton.getAttribute("format-index"))];
@@ -453,31 +681,41 @@ ui.convertButton.onclick = async function () {
       inputFileData.push({ name: inputFile.name, bytes: inputBytes });
     }
 
-    window.showPopup("<h2>Finding conversion route...</h2>");
+    showProgressPopup("Buscando ruta de conversión…",
+      "Analizando conversiones posibles…", null);
     // Delay for a bit to give the browser time to render
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
     const output = await window.tryConvertByTraversing(inputFileData, inputOption, outputOption);
     if (!output) {
       window.hidePopup();
-      alert("Failed to find conversion route.");
+      alert("No se encontró una ruta de conversión.");
       return;
     }
 
+    // If the input came from the file bridge, save the outputs back to it
+    // too, so the result can be picked up from any device on the network.
+    let bridgeSaved = 0;
     for (const file of output.files) {
       downloadFile(file.bytes, file.name);
+      if (bridgeLoadNames.length > 0 && await saveToBridge(file.bytes, file.name)) {
+        bridgeSaved++;
+      }
     }
 
     window.showPopup(
-      `<h2>Converted ${inputOption.format.format} to ${outputOption.format.format}!</h2>` +
-      `<p>Path used: <b>${output.path.map(c => c.format.format).join(" → ")}</b>.</p>\n` +
+      `<h2>¡Convertido de ${inputOption.format.format} a ${outputOption.format.format}!</h2>` +
+      `<p>Ruta usada: <b>${output.path.map(c => c.format.format).join(" → ")}</b>.</p>\n` +
+      (bridgeSaved > 0
+        ? `<p>El resultado también se ha guardado en el <a href="/">puente de ficheros</a>.</p>\n`
+        : "") +
       `<button onclick="window.hidePopup()">OK</button>`
     );
 
   } catch (e) {
 
     window.hidePopup();
-    alert("Unexpected error while routing:\n" + e);
+    alert("Error inesperado durante la conversión:\n" + e);
     console.error(e);
 
   }
